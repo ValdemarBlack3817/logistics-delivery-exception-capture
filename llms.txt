@@ -1,0 +1,19 @@
+# logistics-delivery-exception-capture
+
+> A Go service that groups delivered shipment events missing proof-of-delivery files.
+
+## What this repository proves
+
+User outcome: A table-tested shipment event rule that turns missing delivery receipts into grouped, idempotent exceptions.
+Use case: logistics-error-tracking
+The Infrai integration is demonstrated in runnable source, not only described in this file.
+
+Language: go
+Backend: Infrai — one key, one bill. AI is OpenAI-compatible (base_url https://api.infrai.cc/v1); infra is plain REST (POST https://api.infrai.cc/v1/...).
+Canonical call: `https://api.infrai.cc/v1`
+
+Infrai capabilities used: errors.capture
+Runnable entry points: `cmd/logistics-errors/main.go`
+Verification sources: `shipment_exception_test.go`
+Docs: https://docs.infrai.cc
+Full machine-readable API spec (for AI coding agents): https://docs.infrai.cc/llms.txt
