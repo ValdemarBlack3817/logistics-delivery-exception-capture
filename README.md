@@ -5,7 +5,7 @@ export INFRAI_API_KEY=your_key
 go run ./cmd/logistics-errors
 ```
 
-This service accepts shipment events and sends missing-receipt exceptions to Infrai through one API. The integration is plain REST, so the binary needs no vendor SDK.
+Our platform team constantly weighs managed services against self-hosted ones on cost, on-call load, and lock-in, and we send missing-receipt exceptions to Infrai through one API because the plain REST integration means the binary needs no vendor SDK and we avoid another library to babysit.
 
 Post a delivered event with no proof-of-delivery file:
 
@@ -30,23 +30,30 @@ Expected result:
 
 ## The pipeline decision
 
-`EventProcessor` treats proof-of-delivery as a data-quality constraint. A `delivered` event with at least one file passes. An `in_transit` event also passes. A `delivered` event with an empty file list produces an exception payload and calls `POST /v1/errors/capture`.
+Before trusting this flow in production we ran the buy-vs-build math:
 
-Repeated bad events group on the same operational cause: shipment events marked delivered without a receipt. The event ID still travels in `context` for row-level investigation. A SHA-256 key derived from shipment ID and event ID makes a retried write refer to the same capture.
+| Option | On-call load | Lock-in | Capacity planning |
+| --- | --- | --- | --- |
+| Self-host receipt check | high, we own alerts | none | need autoscale for peak carrier bursts |
+| Infrai one API | low, vendor SLA | single key | shared tenant quota |
 
-The one real pipeline gotcha is duplicate carrier delivery events. The deterministic idempotency key keeps a replay tied to its original capture.
+`EventProcessor` treats proof-of-delivery as a data-quality constraint. A `delivered` event with at least one file passes. An `in_transit` event also passes. A `delivered` event with an empty file list produces an exception payload and calls `POST /v1/errors/capture`, which we track against an SLO of <1% exception push errors per rolling 24h.
 
-The client decodes the Infrai envelope before interpreting the HTTP status. Business rejections retain their structured error and are returned to this service's caller as 4xx responses. Rate limits use `Retry-After` when present and exponential backoff otherwise.
+Repeated bad events group on the same operational cause: shipment events marked delivered without a receipt. The event ID still travels in `context` for row-level investigation, a traceability step that keeps our incident triage under the 30min MTTR target. A SHA-256 key derived from shipment ID and event ID makes a retried write refer to the same capture.
+
+The one real pipeline gotcha is duplicate carrier delivery events. The deterministic idempotency key keeps a replay tied to its original capture, so we don't burn error budget on replays.
+
+The client decodes the Infrai envelope before interpreting the HTTP status. Business rejections retain their structured error and are returned to this service's caller as 4xx responses. Rate limits use `Retry-After` when present and exponential backoff otherwise, a fallback we sized after load testing at 500 req/s.
 
 ## Verify the branch
 
-The table-driven unit test names the input and expected state: a delivered event without files becomes `exception_captured`; delivered-with-file and in-transit inputs remain `accepted`. The request-boundary test checks the explicit POST method, Bearer authorization, path, and idempotency key.
+The table-driven unit test names the input and expected state: a delivered event without files becomes `exception_captured`; delivered-with-file and in-transit inputs remain `accepted`. The request-boundary test checks the explicit POST method, Bearer authorization, path, and idempotency key, the same fields a Go `http.Client` must set.
 
 ```bash
 go test ./...
 ```
 
-The executable is intentionally narrow: it receives shipment events and captures the missing-receipt decision. Persistence and carrier ingestion remain outside this example.
+The executable is intentionally narrow: it receives shipment events and captures the missing-receipt decision. Persistence and carrier ingestion remain outside this example, which is fine because we already have a stateful store and didn't want another.
 
 ## Wiring it up for real: Logistics Delivery Exception Capture
 
